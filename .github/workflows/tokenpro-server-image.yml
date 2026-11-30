@@ -8,7 +8,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: tokenpro-server-image-0.2.25-tp.1
+  group: tokenpro-server-image-0.2.26-tp.1
   cancel-in-progress: false
 
 jobs:
@@ -18,14 +18,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: 45dff7b19d674b63b4521e3417814f800ddcf787
+          ref: f0d236f34d7250d08ca1108086346c501f6296f8
 
       - name: Read TokenPro server version
         id: version
         shell: bash
         run: |
           version="$(tr -d '\r\n' < backend/cmd/server/VERSION)"
-          if [[ "$version" != 0.2.25-tp.1 ]]; then
+          if [[ "$version" != 0.2.26-tp.1 ]]; then
             echo "Invalid TokenPro server version: $version" >&2
             exit 1
           fi
@@ -53,7 +53,7 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/zzz-backend:${{ steps.version.outputs.value }}
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
-            COMMIT=45dff7b19d674b63b4521e3417814f800ddcf787
+            COMMIT=f0d236f34d7250d08ca1108086346c501f6296f8
             GOPROXY=https://proxy.golang.org,direct
             GOSUMDB=sum.golang.org
           cache-from: type=gha,scope=tokenpro-server
@@ -67,7 +67,7 @@ jobs:
           docker pull "$IMAGE"
           version="$(docker run --rm --entrypoint /app/sub2api "$IMAGE" -version 2>&1)"
           printf '%s\n' "$version"
-          [[ "$version" == *'Sub2API 0.2.25-tp.1 (commit: 45dff7b19d674b63b4521e3417814f800ddcf787,'* ]]
+          [[ "$version" == *'Sub2API 0.2.26-tp.1 (commit: f0d236f34d7250d08ca1108086346c501f6296f8,'* ]]
 
       - name: Publish summary
         run: |
