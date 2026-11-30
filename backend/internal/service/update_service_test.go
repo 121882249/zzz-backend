@@ -84,8 +84,9 @@ func TestCompareVersionsUsesNumericCoreForCustomBuilds(t *testing.T) {
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.20"))
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.21"))
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.22"))
-	require.Equal(t, 0, compareVersions("TokenPro-R28", "0.2.23"))
-	require.Equal(t, -1, compareVersions("TokenPro-R28", "0.2.24"))
+	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.23"))
+	require.Equal(t, 0, compareVersions("TokenPro-R28", tokenProUpstreamVersion))
+	require.Equal(t, -1, compareVersions("TokenPro-R28", "0.2.27"))
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.1.185"))
 	require.Equal(t, 0, compareVersions("0.2.17-tp.84", "0.2.17"))
 	require.Equal(t, -1, compareVersions("0.2.17-tp.84", "0.2.18"))
@@ -146,25 +147,25 @@ func TestUpdateServiceTokenProSemverMatchesUpstream(t *testing.T) {
 func TestUpdateServiceNonSemverBuildUsesUpstreamBaseline(t *testing.T) {
 	svc := NewUpdateService(
 		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.23", Name: "v0.2.23"}},
+		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v" + tokenProUpstreamVersion, Name: "v" + tokenProUpstreamVersion}},
 		"vPR7-a34e450",
 		"release",
 	)
 	info, err := svc.CheckUpdate(context.Background(), true)
 	require.NoError(t, err)
 	require.Equal(t, "vPR7-a34e450", info.CurrentVersion)
-	require.Equal(t, "0.2.23", info.CurrentUpstreamVersion)
+	require.Equal(t, tokenProUpstreamVersion, info.CurrentUpstreamVersion)
 	require.False(t, info.HasUpdate)
 
 	plain := NewUpdateService(
 		&updateServiceCacheStub{},
-		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v0.2.23", Name: "v0.2.23"}},
+		&updateServiceGitHubClientStub{release: &GitHubRelease{TagName: "v" + tokenProUpstreamVersion, Name: "v" + tokenProUpstreamVersion}},
 		"PR7-a34e450",
 		"release",
 	)
 	info, err = plain.CheckUpdate(context.Background(), true)
 	require.NoError(t, err)
-	require.Equal(t, "0.2.23", info.CurrentUpstreamVersion)
+	require.Equal(t, tokenProUpstreamVersion, info.CurrentUpstreamVersion)
 	require.False(t, info.HasUpdate)
 }
 
