@@ -86,7 +86,7 @@ func TestCompareVersionsUsesNumericCoreForCustomBuilds(t *testing.T) {
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.22"))
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.2.23"))
 	require.Equal(t, 0, compareVersions("TokenPro-R28", tokenProUpstreamVersion))
-	require.Equal(t, -1, compareVersions("TokenPro-R28", "0.2.28"))
+	require.Equal(t, -1, compareVersions("TokenPro-R28", "0.2.29"))
 	require.Equal(t, 1, compareVersions("TokenPro-R28", "0.1.185"))
 	require.Equal(t, 0, compareVersions("0.2.17-tp.84", "0.2.17"))
 	require.Equal(t, -1, compareVersions("0.2.17-tp.84", "0.2.18"))

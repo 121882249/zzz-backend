@@ -178,13 +178,13 @@ func expectedNotificationProviderKey(registry *payment.Registry, orderPaymentTyp
 func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, tradeNo string, paid float64, pk string) error {
 	previousStatus := o.Status
 	now := time.Now()
+	// A verified success notification means the money has already moved, so
+	// an expired order is recovered no matter how long ago it expired, the
+	// same as a cancelled one. Gateways such as EasyPay keep the hosted
+	// cashier open after our local expiry, so late payments are normal.
 	c, err := s.entClient.PaymentOrder.Update().Where(
 		paymentorder.IDEQ(o.ID),
-		paymentorder.Or(
-			paymentorder.StatusEQ(OrderStatusPending),
-			paymentorder.StatusEQ(OrderStatusCancelled),
-			paymentorder.StatusEQ(OrderStatusExpired),
-		),
+		paymentorder.StatusIn(OrderStatusPending, OrderStatusCancelled, OrderStatusExpired),
 	).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
 	if err != nil {
 		return fmt.Errorf("update to PAID: %w", err)
