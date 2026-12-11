@@ -90,15 +90,24 @@ func (h *OpenAIGatewayHandler) dispatchTokenProChatImage(c *gin.Context, apiKey 
 		h.writeTokenProChatImageClientError(c, service.ErrTokenProChatImageStorage, *streamStarted)
 		return true
 	}
+	ctx := c.Request.Context()
 	store, turnKey := service.TokenProImageReceiptStore(c, apiKey)
-	finishReceipt, err := service.BeginTokenProChatImageReceipt(c.Request.Context(), store, turnKey, body, prompt.Prompt, prompt.Edit)
+	receipt, err := service.BeginTokenProChatImageReceipt(ctx, store, turnKey, body, model, prompt)
 	if err != nil {
 		h.writeTokenProChatImageClientError(c, err, *streamStarted)
 		return true
 	}
 	succeeded := false
-	if finishReceipt != nil {
-		defer func() { _ = finishReceipt(succeeded) }()
+	if receipt != nil {
+		if !receipt.Owner {
+			h.replayTokenProChatImage(c, apiKey, receipt, model, body, stream, streamStarted)
+			return true
+		}
+		defer func() {
+			if !succeeded {
+				_ = receipt.Finish(ctx, nil)
+			}
+		}()
 	}
 
 	officialLink := service.TokenProOfficialCodexImageLink(c)
@@ -136,11 +145,20 @@ func (h *OpenAIGatewayHandler) dispatchTokenProChatImage(c *gin.Context, apiKey 
 	if generated.Result != nil && generated.Result.ImageCount > 0 {
 		h.recordTokenProChatImageUsage(c, apiKey, generated.Account, generated.Result, body)
 	}
+	succeeded = true
+	if receipt != nil {
+		revised := strings.TrimSpace(generated.Revised)
+		if runes := []rune(revised); len(runes) > 120 {
+			revised = string(runes[:120])
+		}
+		if err := receipt.Finish(ctx, &service.TokenProChatImageResult{URL: imageURL, Revised: revised}); err != nil {
+			requestLogger(c, "handler.tokenpro_chat_image").Warn("tokenpro.chat_image.receipt_failed", zap.Error(err))
+		}
+	}
 	if inlineImage {
 		if item, ok := service.BuildTokenProInlineImageCall(generated.Bytes, generated.ContentType); ok {
 			h.logTokenProChatImageDispatch(c, body, "inline")
 			h.writeTokenProChatImageOutput(c, sse, model, item, generated.Result, stream, "inline-v1")
-			succeeded = true
 			return true
 		}
 	}
@@ -149,7 +167,6 @@ func (h *OpenAIGatewayHandler) dispatchTokenProChatImage(c *gin.Context, apiKey 
 			h.logTokenProChatImageDispatch(c, body, "local")
 			h.rememberTokenProLocalImage(c, apiKey, item, imageURL)
 			h.writeTokenProChatImageOutput(c, sse, model, item, generated.Result, stream, "local-v1")
-			succeeded = true
 			return true
 		}
 	}
@@ -168,8 +185,48 @@ func (h *OpenAIGatewayHandler) dispatchTokenProChatImage(c *gin.Context, apiKey 
 	}
 	h.logTokenProChatImageDispatch(c, body, logMode)
 	h.finishTokenProChatImage(c, sse, model, text, generated.Result, stream, mode)
-	succeeded = true
 	return true
+}
+
+// A reconnect uses the stored HTTPS link. The original request still owns
+// generation, publishing and billing.
+func (h *OpenAIGatewayHandler) replayTokenProChatImage(c *gin.Context, apiKey *service.APIKey, receipt *service.TokenProChatImageReceipt, model string, body []byte, stream bool, streamStarted *bool) {
+	officialLink := service.TokenProOfficialCodexImageLink(c)
+	mode := service.TokenProCodexImageModeURL
+	if !officialLink && service.TokenProLocalImageDownloadAvailable(body) {
+		mode = "local-v1"
+	}
+	var sse *tokenProChatImageSSE
+	if stream {
+		sse = h.startTokenProChatImageSSE(c, model, streamStarted, mode)
+		defer sse.stop()
+	}
+	result, err := receipt.Wait(c.Request.Context())
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		sse.stop()
+		h.writeTokenProChatImageClientError(c, service.ErrImageReceiptNotReady, *streamStarted)
+		return
+	}
+	if result == nil {
+		h.finishTokenProChatImage(c, sse, model, service.TokenProChatImageFailureText(nil), nil, stream, mode)
+		return
+	}
+	h.logTokenProChatImageDispatch(c, body, "replay")
+	if mode == "local-v1" {
+		if item, ok := service.BuildTokenProLocalImageCall(body, result.URL, tokenProChatImageThreadID(c, body)); ok {
+			h.rememberTokenProLocalImage(c, apiKey, item, result.URL)
+			h.writeTokenProChatImageOutput(c, sse, model, item, nil, stream, mode)
+			return
+		}
+	}
+	text := service.TokenProChatImageSuccessText(result.URL, result.Revised)
+	if officialLink {
+		text = service.TokenProOfficialCodexImageText(result.URL, result.Revised)
+	}
+	h.finishTokenProChatImage(c, sse, model, text, nil, stream, service.TokenProCodexImageModeURL)
 }
 
 // finishTokenProLocalImageFollowUp answers the download Codex already ran.

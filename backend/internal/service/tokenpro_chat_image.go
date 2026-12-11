@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -295,7 +294,7 @@ func TokenProChatImageClientError(err error) (int, string, bool) {
 	case errors.Is(err, ErrTokenProChatImageSource):
 		return 400, "这次引用了图片，但没能读取到原图，请重新附上图片后再试。", true
 	case errors.Is(err, ErrImageTurnConflict):
-		return 409, "上一张图片还在生成或已经完成，请稍后再试。", true
+		return 409, "同一轮还有另一张图片正在生成，请稍后再试。", true
 	case errors.Is(err, ErrImageReceiptNotReady), errors.Is(err, ErrImageTurnMissing):
 		return 503, "生图状态暂时不可用，请稍后再试。", true
 	case errors.Is(err, ErrTokenProChatImageStorage):
@@ -546,41 +545,4 @@ func tokenProLogSnippet(text string) string {
 	text = strings.TrimSpace(sanitizeUpstreamErrorMessage(text))
 	text = strings.Join(strings.Fields(text), " ")
 	return truncateRunes(text, tokenProChatImageLogLimit)
-}
-
-// BeginTokenProChatImageReceipt claims the turn receipt before upstream work.
-// A nil store means this request has no receipt context and should proceed.
-func BeginTokenProChatImageReceipt(ctx context.Context, store TokenProImageCallStore, turnKey string, body []byte, prompt string, edit bool) (func(bool) error, error) {
-	if store == nil || strings.TrimSpace(turnKey) == "" {
-		return nil, nil
-	}
-	action := "generate"
-	if edit {
-		action = "edit"
-	}
-	call := TokenProImageCall{
-		CallID:      tokenProDispatchID("call_tp_receipt_"),
-		RequestHash: TokenProImageReceiptHash(body),
-		PromptHash:  TokenProImageReceiptHash([]byte(prompt)),
-		Action:      action,
-		State:       "pending",
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	prepared, err := store.PrepareCall(ctx, turnKey, call)
-	if err != nil {
-		return nil, err
-	}
-	callID, err := store.ClaimCall(ctx, turnKey, prepared.PromptHash, prepared.Action)
-	if err != nil {
-		return nil, err
-	}
-	if callID == "" {
-		return nil, ErrImageTurnConflict
-	}
-	return func(success bool) error {
-		finishCtx, finishCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer finishCancel()
-		return store.FinishCall(finishCtx, turnKey, callID, success)
-	}, nil
 }

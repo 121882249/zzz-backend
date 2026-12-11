@@ -82,3 +82,41 @@ func TestImageReceiptStoreLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, id)
 }
+
+func TestChatImageReceiptHonorsExistingClaims(t *testing.T) {
+	r := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: r.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	turn := NewTokenProImageTurnStore(client)
+	legacy := turn.(service.TokenProImageCallStore)
+	chat := turn.(service.TokenProChatImageCallStore)
+	ctx := context.Background()
+	key := service.TokenProImageTurnKey(&service.APIKey{ID: 7, UserID: 8, Key: "fixture"}, "turn")
+	old := service.TokenProImageCall{CallID: "call_tp_receipt_" + strings.Repeat("a", 32), RequestHash: "legacy-body", PromptHash: "prompt", Action: "generate"}
+	call := service.TokenProImageCall{CallID: "call_tp_receipt_" + strings.Repeat("b", 32), RequestHash: "image-fingerprint", PromptHash: "prompt", Action: "generate", State: "running", Chat: true}
+
+	_, err := legacy.PrepareCall(ctx, key, old)
+	require.NoError(t, err)
+	_, err = chat.BeginChatImageCall(ctx, key, call, old.RequestHash)
+	require.ErrorIs(t, err, service.ErrImageTurnConflict)
+	_, err = legacy.ClaimCall(ctx, key, old.PromptHash, old.Action)
+	require.NoError(t, err)
+	require.NoError(t, legacy.FinishCall(ctx, key, old.CallID, true))
+	_, err = chat.BeginChatImageCall(ctx, key, call, old.RequestHash)
+	require.ErrorIs(t, err, service.ErrImageReceiptNotReady, "a completed legacy request must not be charged again")
+
+	id, err := chat.BeginChatImageCall(ctx, key, call, "different-body")
+	require.NoError(t, err)
+	require.Equal(t, call.CallID, id)
+	_, err = legacy.PrepareCall(ctx, key, old)
+	require.ErrorIs(t, err, service.ErrImageTurnConflict)
+	require.NoError(t, chat.FinishChatImageCall(ctx, key, call, &service.TokenProChatImageResult{URL: "https://example.com/fixture.png"}))
+	result, running, err := chat.ChatImageCallResult(ctx, key+"other-key-or-turn", call)
+	require.NoError(t, err)
+	require.False(t, running)
+	require.Nil(t, result)
+	r.FastForward(service.TokenProImageTurnTTL + time.Second)
+	id, err = chat.BeginChatImageCall(ctx, key, call, old.RequestHash)
+	require.NoError(t, err)
+	require.Equal(t, call.CallID, id, "expired receipts must not hold the turn forever")
+}

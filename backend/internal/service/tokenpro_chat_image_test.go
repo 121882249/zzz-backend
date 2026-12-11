@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,7 +79,7 @@ func TestTokenProChatImageMessagesAndErrorMapping(t *testing.T) {
 	status, message, ok = TokenProChatImageClientError(ErrImageTurnConflict)
 	require.True(t, ok)
 	require.Equal(t, 409, status)
-	require.Contains(t, message, "已经完成")
+	require.Contains(t, message, "正在生成")
 }
 
 func TestLogTokenProChatImageUpstreamErrorSanitizes(t *testing.T) {
@@ -114,62 +113,9 @@ func TestBuildTokenProChatImagesPayloadParses(t *testing.T) {
 	require.True(t, parsed.IsEdits())
 }
 
-func TestBeginTokenProChatImageReceipt(t *testing.T) {
-	store := &fakeChatImageCallStore{}
-	finish, err := BeginTokenProChatImageReceipt(context.Background(), store, "turn", []byte("body"), "猫", false)
-	require.NoError(t, err)
-	require.Equal(t, "running", store.call.State)
-	require.NoError(t, finish(true))
-	require.Equal(t, "succeeded", store.call.State)
-
-	store.prepareErr = ErrImageTurnConflict
-	_, err = BeginTokenProChatImageReceipt(context.Background(), store, "turn", []byte("body"), "猫", true)
-	require.ErrorIs(t, err, ErrImageTurnConflict)
-	finish, err = BeginTokenProChatImageReceipt(context.Background(), nil, "", nil, "", false)
-	require.NoError(t, err)
-	require.Nil(t, finish)
-}
-
 type chatImageTestErr string
 
 func (e chatImageTestErr) Error() string { return string(e) }
-
-type fakeChatImageCallStore struct {
-	call       TokenProImageCall
-	prepareErr error
-}
-
-func (f *fakeChatImageCallStore) PrepareCall(_ context.Context, _ string, call TokenProImageCall) (TokenProImageCall, error) {
-	if f.prepareErr != nil {
-		return call, f.prepareErr
-	}
-	call.State = "pending"
-	f.call = call
-	return call, nil
-}
-
-func (f *fakeChatImageCallStore) ClaimCall(_ context.Context, _ string, promptHash, action string) (string, error) {
-	if f.call.State != "pending" || f.call.PromptHash != promptHash || f.call.Action != action {
-		return "", ErrImageTurnConflict
-	}
-	f.call.State = "running"
-	return f.call.CallID, nil
-}
-
-func (f *fakeChatImageCallStore) FinishCall(_ context.Context, _ string, callID string, success bool) error {
-	if f.call.CallID != callID || f.call.State != "running" {
-		return ErrImageTurnConflict
-	}
-	f.call.State = "failed"
-	if success {
-		f.call.State = "succeeded"
-	}
-	return nil
-}
-
-func (f *fakeChatImageCallStore) CallResult(context.Context, string, string) (string, error) {
-	return f.call.State, nil
-}
 
 func TestTokenProChatImageURLSignExpiry(t *testing.T) {
 	now := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)

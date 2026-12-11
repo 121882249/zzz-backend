@@ -26,6 +26,7 @@ type TokenProImageCall struct {
 	PromptHash  string `json:"prompt_hash"`
 	Action      string `json:"action"`
 	State       string `json:"state"`
+	Chat        bool   `json:"chat,omitempty"`
 }
 
 // Implemented by the existing Redis turn store. Kept separate so legacy clients
