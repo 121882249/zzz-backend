@@ -11,11 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	"github.com/alicebob/miniredis/v2"
+	"github.com/Wei-Shaw/sub2api/internal/testutil"
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,13 +37,17 @@ func (s *observedChatImageTurnStore) ChatImageCallResult(ctx context.Context, ke
 
 func TestTokenProChatImageReconnectReplaysWithoutChargingAgain(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	rdb := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: rdb.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
-	turns := repository.NewTokenProImageTurnStore(client)
-	store := &observedChatImageTurnStore{TokenProImageTurnStore: turns,
-		TokenProImageCallStore: turns.(service.TokenProImageCallStore), TokenProChatImageCallStore: turns.(service.TokenProChatImageCallStore),
-		waiting: make(chan struct{}, 1)}
+	turns := testutil.NewRedisImageTurnStore(t)
+	calls, ok := turns.(service.TokenProImageCallStore)
+	require.True(t, ok)
+	chatCalls, ok := turns.(service.TokenProChatImageCallStore)
+	require.True(t, ok)
+	store := &observedChatImageTurnStore{
+		TokenProImageTurnStore:     turns,
+		TokenProImageCallStore:     calls,
+		TokenProChatImageCallStore: chatCalls,
+		waiting:                    make(chan struct{}, 1),
+	}
 	key := tokenProChatImageKey()
 	const imageURL = "https://tokenpro.work/cat.png"
 	const original = `{"input":"猫","stream":true}`

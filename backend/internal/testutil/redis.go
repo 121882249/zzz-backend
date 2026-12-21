@@ -13,9 +13,19 @@ import (
 func NewRedisGatewayCache(t *testing.T) service.GatewayCache {
 	t.Helper()
 
+	return repository.NewGatewayCache(newRedisClient(t))
+}
+
+// NewRedisImageTurnStore returns a Redis-backed image turn store for tests.
+func NewRedisImageTurnStore(t *testing.T) service.TokenProImageTurnStore {
+	t.Helper()
+	return repository.NewTokenProImageTurnStore(newRedisClient(t))
+}
+
+func newRedisClient(t *testing.T) *redis.Client {
+	t.Helper()
 	redisServer := miniredis.RunT(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
 	t.Cleanup(func() { _ = redisClient.Close() })
-
-	return repository.NewGatewayCache(redisClient)
+	return redisClient
 }

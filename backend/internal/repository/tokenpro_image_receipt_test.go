@@ -88,8 +88,10 @@ func TestChatImageReceiptHonorsExistingClaims(t *testing.T) {
 	client := redis.NewClient(&redis.Options{Addr: r.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 	turn := NewTokenProImageTurnStore(client)
-	legacy := turn.(service.TokenProImageCallStore)
-	chat := turn.(service.TokenProChatImageCallStore)
+	legacy, ok := turn.(service.TokenProImageCallStore)
+	require.True(t, ok)
+	chat, ok := turn.(service.TokenProChatImageCallStore)
+	require.True(t, ok)
 	ctx := context.Background()
 	key := service.TokenProImageTurnKey(&service.APIKey{ID: 7, UserID: 8, Key: "fixture"}, "turn")
 	old := service.TokenProImageCall{CallID: "call_tp_receipt_" + strings.Repeat("a", 32), RequestHash: "legacy-body", PromptHash: "prompt", Action: "generate"}
