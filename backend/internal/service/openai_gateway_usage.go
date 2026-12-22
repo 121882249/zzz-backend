@@ -563,7 +563,8 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 	if isVideoUsage && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = videoMultiplier
-	} else if result.ImageCount > 0 {
+	} else if result.ImageCount > 0 &&
+		(cost == nil || cost.BillingMode != string(BillingModeToken) || !isGeminiCompatibleImageUsage(result)) {
 		usageLog.RateMultiplier = imageUsageRateMultiplier(apiKey, cost, multiplier, imageMultiplier)
 	} else {
 		usageLog.RateMultiplier = multiplier
@@ -810,7 +811,7 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 			lastErr = err
 		}
 	}
-	if result != nil && result.ImageCount > 0 {
+	if result != nil && result.ImageCount > 0 && !isGeminiCompatibleImageUsage(result) {
 		applyIndependentImageTokenRate(apiKey, tokenCost, multiplier, imageMultiplier)
 	}
 	// Search surcharge is additive. Never let a zero/default search cost mask a
@@ -860,6 +861,14 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 		tokenCost.ActualCost += searchCost.ActualCost
 	}
 	return addHostedTextImageCost(tokenCost, hostedTextImageCost), nil
+}
+
+// Gemini images on the OpenAI-compatible route keep the group's token rate
+// when a channel explicitly prices them by token.
+func isGeminiCompatibleImageUsage(result *OpenAIForwardResult) bool {
+	return isGeminiCompatibleImageModel(result.UpstreamModel) ||
+		isGeminiCompatibleImageModel(result.Model) ||
+		isGeminiCompatibleImageModel(result.BillingModel)
 }
 
 // openAIHostedImageBillingModel is the image-generation model a hosted
