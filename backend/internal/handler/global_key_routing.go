@@ -32,13 +32,17 @@ func (h *GatewayHandler) ResolveGlobalKeyForRoute(c *gin.Context, model string) 
 	if model == "" {
 		return true
 	}
+	writeError := h.errorResponse
+	if c.FullPath() == "/v1beta/interactions" {
+		writeError = googleRoutingError
+	}
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "User context not found")
+		writeError(c, http.StatusInternalServerError, "api_error", "User context not found")
 		return false
 	}
 	if _, err := resolveGlobalAPIKeyForModel(c, h.gatewayService, apiKey, subject.UserID, model); err != nil {
-		respondGlobalKeyRoutingError(c, err, h.errorResponse)
+		respondGlobalKeyRoutingError(c, err, writeError)
 		return false
 	}
 	return true

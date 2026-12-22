@@ -88,7 +88,7 @@ func RegisterGatewayRoutes(
 
 	// Resolve the client-selected group on global text requests after decoding
 	// the TokenPro model slug and before composite routing chooses a protocol.
-	resolveGlobalTextGroup := func(c *gin.Context) {
+	resolveGlobalRequestGroup := func(c *gin.Context) {
 		apiKey, ok := middleware.GetAPIKeyFromContext(c)
 		if !ok || apiKey == nil || !apiKey.IsGlobal() || c.Request.Method != http.MethodPost {
 			c.Next()
@@ -97,7 +97,7 @@ func RegisterGatewayRoutes(
 		switch c.FullPath() {
 		case "/v1/messages", "/v1/messages/count_tokens", "/messages/count_tokens",
 			"/v1/chat/completions", "/chat/completions",
-			"/v1/responses", "/responses", "/backend-api/codex/responses":
+			"/v1/responses", "/responses", "/backend-api/codex/responses", "/v1beta/interactions":
 		case "/v1/responses/*subpath", "/responses/*subpath", "/backend-api/codex/responses/*subpath":
 			if !service.IsForwardableOpenAIResponsesRequestPath(c) {
 				c.Next()
@@ -116,6 +116,9 @@ func RegisterGatewayRoutes(
 		}
 		requestmodel.ResetRequestBody(c.Request, body)
 		model := requestmodel.FromBodyForRoute(c.FullPath(), c.GetHeader("Content-Type"), body)
+		if c.FullPath() == "/v1beta/interactions" {
+			model = strings.TrimPrefix(model, "models/")
+		}
 		if !h.Gateway.ResolveGlobalKeyForRoute(c, model) {
 			c.Abort()
 			return
@@ -274,7 +277,7 @@ func RegisterGatewayRoutes(
 	gateway.GET("/sub2api/billing", h.Gateway.KeyBillingInfo)
 	gateway.Use(groupModelAllowlist)
 	gateway.Use(rejectConflictingFields)
-	gateway.Use(resolveGlobalTextGroup, compositeTarget)
+	gateway.Use(resolveGlobalRequestGroup, compositeTarget)
 	gateway.Use(requireGroupAnthropic)
 	{
 		// /v1/messages: auto-route based on group platform
@@ -421,6 +424,14 @@ func RegisterGatewayRoutes(
 	gemini.Use(opsErrorLogger)
 	gemini.Use(endpointNorm)
 	gemini.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
+	gemini.Use(func(c *gin.Context) {
+		if c.FullPath() == "/v1beta/interactions" {
+			validateGlobalRequestFields(c)
+			return
+		}
+		c.Next()
+	})
+	gemini.Use(resolveGlobalRequestGroup)
 	gemini.Use(groupModelAllowlist)
 	gemini.Use(rejectConflictingFields)
 	gemini.Use(compositeGeminiTarget)
@@ -430,6 +441,7 @@ func RegisterGatewayRoutes(
 		gemini.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
 		// Gin treats ":" as a param marker, but Gemini uses "{model}:{action}" in the same segment.
 		gemini.POST("/models/*modelAction", h.Gateway.GeminiV1BetaModels)
+		gemini.POST("/interactions", h.Gateway.GeminiV1BetaInteractions)
 		// 显式上下文缓存：网关自管资源 ID 与账号绑定，list/get 只读本地记录。
 		gemini.POST("/cachedContents", h.Gateway.GeminiCachedContentsCreate)
 		gemini.GET("/cachedContents", h.Gateway.GeminiCachedContentsList)
@@ -445,7 +457,7 @@ func RegisterGatewayRoutes(
 	// 根路径别名共用中间件链：白名单准入在 apiKeyAuth 之后、compositeTarget
 	// 之前，避免逐条路由手工维护链导致漏挂。
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
-		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), validateGlobalRequestFields, middleware.TokenProDirectRoute(imageTurnStores...), groupModelAllowlist, rejectConflictingFields, resolveGlobalTextGroup, compositeTarget, requireGroupAnthropic, handler)
+		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), validateGlobalRequestFields, middleware.TokenProDirectRoute(imageTurnStores...), groupModelAllowlist, rejectConflictingFields, resolveGlobalRequestGroup, compositeTarget, requireGroupAnthropic, handler)
 	}
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
 		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
@@ -464,7 +476,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodGet, "/models/:model", bodyLimit, h.Gateway.Models)
 	rootRoute(http.MethodPost, "/messages/count_tokens", bodyLimit, countTokensHandler)
 	codexDirect := r.Group("/backend-api/codex")
-	codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), validateGlobalRequestFields, middleware.TokenProDirectRoute(imageTurnStores...), groupModelAllowlist, rejectConflictingFields, resolveGlobalTextGroup, compositeTarget, requireGroupAnthropic)
+	codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), validateGlobalRequestFields, middleware.TokenProDirectRoute(imageTurnStores...), groupModelAllowlist, rejectConflictingFields, resolveGlobalRequestGroup, compositeTarget, requireGroupAnthropic)
 	{
 		codexDirect.POST("/realtime/calls", h.OpenAIGateway.Live)
 		codexDirect.GET("/:call_id", h.OpenAIGateway.LiveSideband)
@@ -860,6 +872,18 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 		apiKey, ok := middleware.GetAPIKeyFromContext(c)
 		if ok && apiKey != nil && apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 			model := compositeGeminiModelFromParams(c)
+			if model == "" && c.Request != nil && (c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPut || c.Request.Method == http.MethodPatch) {
+				body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
+				if err != nil {
+					if middleware.RejectRequestBodyReadError(c, "middleware.composite_gemini_route", err) {
+						return
+					}
+					middleware.AbortWithRequestBodyReadFailure(c, "middleware.composite_gemini_route", err)
+					return
+				}
+				requestmodel.ResetRequestBody(c.Request, body)
+				model = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(requestmodel.FromBodyForRoute(c.FullPath(), c.GetHeader("Content-Type"), body)), "models/"))
+			}
 			if model != "" {
 				decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, service.CompositeRouteEndpointGemini)
 				if err != nil {
