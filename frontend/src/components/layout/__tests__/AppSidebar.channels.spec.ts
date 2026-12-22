@@ -34,7 +34,10 @@ enableAutoUnmount(afterEach)
 
 function renderLinks() {
   const wrapper = mount(AppSidebar, { global: { stubs: { RouterLink: RouterLinkStub } } })
-  return () => wrapper.findAllComponents(RouterLinkStub).map((link) => link.props('to'))
+  return () => wrapper.findAllComponents(RouterLinkStub).map((link) => {
+    const to = link.props('to')
+    return typeof to === 'string' ? to : to.path
+  })
 }
 
 describe('channel navigation', () => {
