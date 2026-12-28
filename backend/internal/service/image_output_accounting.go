@@ -138,7 +138,9 @@ func isPartialOpenAIImageOutputItem(item gjson.Result, itemType string) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(item.Get("status").String())) {
-	case "partial_image", "in_progress", "generating":
+	case "partial_image", "in_progress":
+		// Some completed Codex image events still report "generating".
+		// A final result without preview fields is counted below.
 		return true
 	}
 	return item.Get("partial_image_b64").Exists() || item.Get("partial_image_index").Exists()
