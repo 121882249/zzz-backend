@@ -18,7 +18,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: d2abbf6f1dd4f8f7afaa127d4776bdb77468748f
+          ref: b03f34b3641c96d9c0f719ece4ba01b29f7e4bae
 
       - name: Read TokenPro server version
         id: version
@@ -53,7 +53,7 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/zzz-backend:${{ steps.version.outputs.value }}
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
-            COMMIT=d2abbf6f1dd4f8f7afaa127d4776bdb77468748f
+            COMMIT=b03f34b3641c96d9c0f719ece4ba01b29f7e4bae
             GOPROXY=https://proxy.golang.org,direct
             GOSUMDB=sum.golang.org
           cache-from: type=gha,scope=tokenpro-server
@@ -67,7 +67,7 @@ jobs:
           docker pull "$IMAGE"
           version="$(docker run --rm --entrypoint /app/sub2api "$IMAGE" -version 2>&1)"
           printf '%s\n' "$version"
-          [[ "$version" == *'Sub2API 0.2.33-tp.1 (commit: d2abbf6f1dd4f8f7afaa127d4776bdb77468748f,'* ]]
+          [[ "$version" == *'Sub2API 0.2.33-tp.1 (commit: b03f34b3641c96d9c0f719ece4ba01b29f7e4bae,'* ]]
 
       - name: Publish summary
         run: |
