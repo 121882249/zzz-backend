@@ -874,7 +874,9 @@ func isGeminiCompatibleImageUsage(result *OpenAIForwardResult) bool {
 // text+image turn should use for the per-image fee. The forward result keeps
 // that model even when billing_model_source puts the text model first.
 func openAIHostedImageBillingModel(result *OpenAIForwardResult, billingModels []string) string {
-	if result == nil || result.ImageCount <= 0 {
+	// An image request can be routed through a text upstream. Its upstream
+	// model is a pricing fallback, not a separate hosted text charge.
+	if result == nil || result.ImageCount <= 0 || isOpenAIImageGenerationModel(result.Model) {
 		return ""
 	}
 	if model := strings.TrimSpace(result.BillingModel); isOpenAIImageGenerationModel(model) {
