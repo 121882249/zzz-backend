@@ -4146,3 +4146,56 @@ func TestHandleCompatErrorResponseCyberPolicyEarlyReturn(t *testing.T) {
 	require.NotContains(t, gotMsg, "Upstream request failed")
 	require.NotNil(t, GetOpsCyberPolicy(c))
 }
+
+func TestResponsesModelRewritePreservesReasoningItemPair(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const item = `{"type":"reasoning","id":"rs_upstream_fixture","encrypted_content":"opaque+Fixture/09==","summary":[]}`
+	const response = `{"id":"resp_fixture","model":"upstream-model","status":"completed","output":[` + item + `],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`
+
+	for _, mode := range []string{"json", "sse", "sse passthrough"} {
+		t.Run(mode, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			svc := &OpenAIGatewayService{cfg: &config.Config{}}
+			account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+				Extra: map[string]any{openAIResponseModelRewriteEnabledKey: true}}
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+
+			if mode == "json" {
+				resp.Header.Set("Content-Type", "application/json")
+				resp.Body = io.NopCloser(strings.NewReader(response))
+				_, err := svc.handleNonStreamingResponse(c.Request.Context(), resp, c, account, "public-model", "upstream-model")
+				require.NoError(t, err)
+				require.Equal(t, "public-model", gjson.Get(rec.Body.String(), "model").String())
+				require.Equal(t, item, gjson.Get(rec.Body.String(), "output.0").Raw)
+				return
+			}
+
+			resp.Header.Set("Content-Type", "text/event-stream")
+			resp.Body = io.NopCloser(strings.NewReader(
+				"data: " + `{"type":"response.output_item.done","output_index":0,"item":` + item + "}\n\n" +
+					"data: " + `{"type":"response.completed","response":` + response + "}\n\n"))
+			if mode == "sse passthrough" {
+				_, err := svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, account, time.Now(), "public-model", "upstream-model")
+				require.NoError(t, err)
+			} else {
+				_, err := svc.handleStreamingResponseWithReasoning(c.Request.Context(), resp, c, account, time.Now(), "public-model", "upstream-model", "")
+				require.NoError(t, err)
+			}
+			var sentItem, terminalItem, model string
+			forEachOpenAISSEDataPayload(rec.Body.String(), func(data []byte) {
+				switch gjson.GetBytes(data, "type").String() {
+				case "response.output_item.done":
+					sentItem = gjson.GetBytes(data, "item").Raw
+				case "response.completed":
+					terminalItem = gjson.GetBytes(data, "response.output.0").Raw
+					model = gjson.GetBytes(data, "response.model").String()
+				}
+			})
+			require.Equal(t, "public-model", model)
+			require.Equal(t, item, sentItem)
+			require.Equal(t, item, terminalItem)
+		})
+	}
+}
